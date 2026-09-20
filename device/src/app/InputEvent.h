@@ -1,0 +1,11 @@
+#ifndef NIGHTPAGER_APP_INPUTEVENT_H_
+#define NIGHTPAGER_APP_INPUTEVENT_H_
+
+enum class InputEvent {
+	ROTATE_LEFT,
+	ROTATE_RIGHT,
+	CLICK,
+	LONG_PRESS
+};
+
+#endif

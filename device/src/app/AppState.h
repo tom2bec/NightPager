@@ -1,0 +1,10 @@
+#ifndef NIGHTPAGER_APP_APPSTATE_H_
+#define NIGHTPAGER_APP_APPSTATE_H_
+
+enum class AppState {
+	IDLE_CLOCK,
+	ALERT_ACTIVE,
+	SETTINGS
+};
+
+#endif
