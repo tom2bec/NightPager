@@ -4,6 +4,7 @@
 #   dist/libzkgui.so
 #   dist/ui/main.ftu
 #   dist/ui/audio/ding.mp3
+#   dist/ui/audio/alarm.mp3
 #   dist/EasyUI.cfg
 # Community sideload (tc002-os/sideload/os, lyrics-player) then moves
 # those same three names onto /tmp so zkswe can open resPath+getAppName().
@@ -15,7 +16,8 @@ PKG       := packages
 DIST      := dist
 OUT       := $(DIST)/libzkgui.so
 DIST_FTU  := $(DIST)/ui/main.ftu
-DIST_AUDIO := $(DIST)/ui/audio/ding.mp3
+DIST_DING := $(DIST)/ui/audio/ding.mp3
+DIST_ALARM := $(DIST)/ui/audio/alarm.mp3
 DIST_CFG  := $(DIST)/EasyUI.cfg
 BUILD_DIR := build
 
@@ -74,7 +76,7 @@ SRCLIST := $(BUILD_DIR)/.srclist
 $(shell mkdir -p $(BUILD_DIR) && printf '%s\n' $(sort $(SRCS)) > $(SRCLIST).new && \
         (cmp -s $(SRCLIST).new $(SRCLIST) || mv $(SRCLIST).new $(SRCLIST)) && rm -f $(SRCLIST).new)
 
-all: $(OUT) $(DIST_FTU) $(DIST_AUDIO) $(DIST_CFG)
+all: $(OUT) $(DIST_FTU) $(DIST_DING) $(DIST_ALARM) $(DIST_CFG)
 
 $(BUILD_DIR)/%.o: $(APP)/% $(LOGIC)
 	@mkdir -p $(dir $@)
@@ -104,7 +106,11 @@ $(DIST_FTU): $(APP)/ui/main.ftu
 	@mkdir -p $(dir $@)
 	cp $< $@
 
-$(DIST_AUDIO): $(APP)/resources/audio/ding.mp3
+$(DIST_DING): $(APP)/resources/audio/ding.mp3
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+$(DIST_ALARM): $(APP)/resources/audio/alarm.mp3
 	@mkdir -p $(dir $@)
 	cp $< $@
 

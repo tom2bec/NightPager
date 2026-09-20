@@ -3,6 +3,7 @@
 #   dist/libzkgui.so
 #   dist/ui/main.ftu
 #   dist/ui/audio/ding.mp3
+#   dist/ui/audio/alarm.mp3
 #   dist/EasyUI.cfg
 set -e
 cd "$(dirname "$0")/.."
@@ -10,6 +11,7 @@ cd "$(dirname "$0")/.."
 SO="${1:-dist/libzkgui.so}"
 FTU="${2:-dist/ui/main.ftu}"
 AUDIO="${3:-dist/ui/audio/ding.mp3}"
+ALARM="${5:-dist/ui/audio/alarm.mp3}"
 CFG="${4:-dist/EasyUI.cfg}"
 # Official empty-window stub used by every TC002 .ftu in the references.
 FTU_SHA256="cfd891aba792ab2b73681a78a5fa09d69bf7c5a54857ec038493dd3958a6d799"
@@ -63,6 +65,12 @@ if [ ! -f "$AUDIO" ]; then
   exit 1
 fi
 echo "ok: $AUDIO ($(wc -c < "$AUDIO" | tr -d ' ') bytes)"
+
+if [ ! -f "$ALARM" ]; then
+  echo "missing $ALARM" >&2
+  exit 1
+fi
+echo "ok: $ALARM ($(wc -c < "$ALARM" | tr -d ' ') bytes)"
 
 if [ ! -f "$CFG" ]; then
   echo "missing $CFG" >&2

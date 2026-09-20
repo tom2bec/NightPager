@@ -4,7 +4,8 @@
 enum class AppState {
 	IDLE_CLOCK,
 	ALERT_ACTIVE,
-	SETTINGS
+	SETTINGS,
+	ALARM_RINGING
 };
 
 #endif

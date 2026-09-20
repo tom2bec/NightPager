@@ -2,10 +2,12 @@
 #define NIGHTPAGER_APP_APPSTATEMANAGER_H_
 
 #include "app/AppState.h"
+#include "app/AppEvent.h"
 #include "app/InputEvent.h"
 #include "pages/ClockPage.h"
 #include "pages/AlertPage.h"
 #include "pages/SettingsPage.h"
+#include "pages/AlarmPage.h"
 #include "system/Mutex.h"
 
 class AppStateManager {
@@ -22,6 +24,7 @@ public:
 	void setState(AppState next);
 	AppState getState() const;
 	void handleInput(InputEvent event);
+	void handleEvent(AppEvent event);
 	bool onTimer(int id);
 
 private:
@@ -34,6 +37,10 @@ private:
 	void enterState(AppState state);
 	void exitState(AppState state);
 	void handleInputLocked(InputEvent event);
+	void handleEventLocked(AppEvent event);
+	void tickAlarmLocked();
+	void playAlarmLocked();
+	void stopAlarmAudio();
 	void scheduleTimer(int id, int timeMs);
 	void cancelTimer(int id);
 
@@ -46,6 +53,7 @@ private:
 	ClockPage mClock;
 	AlertPage mAlert;
 	SettingsPage mSettings;
+	AlarmPage mAlarm;
 };
 
 #endif
