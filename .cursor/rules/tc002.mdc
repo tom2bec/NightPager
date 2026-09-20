@@ -1,0 +1,27 @@
+---
+description: TC002 NightPager rules
+alwaysApply: true
+---
+
+Target Ulanzi TC002 / Z21 / ARMv7.
+Use C++11.
+Expected FlyThings artifact: libzkgui.so.
+
+Never:
+- write /res
+- write /dev/mtd*
+- flash update.img
+- modify persistent partitions
+
+During development only deploy to /tmp.
+
+Before any command that changes the TC002, explain what it modifies.
+
+Prefer official Ulanzi TC002 code for:
+- display
+- audio
+- MCU
+- knob/buttons
+- FlyThings integration
+
+Keep RAM and dependencies minimal.

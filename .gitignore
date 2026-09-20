@@ -1,0 +1,7 @@
+references/
+build/
+dist/
+toolchain/
+packages/
+.env
+.DS_Store
