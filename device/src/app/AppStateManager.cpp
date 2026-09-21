@@ -1,16 +1,19 @@
 #include "app/AppStateManager.h"
 #include "app/TimerId.h"
+#include "app/PersistentConfig.h"
 #include "managers/AlarmScheduler.h"
 #include "managers/AudioManager.h"
+#include "managers/ConfigStore.h"
 #include "base/log.h"
 #include <ctime>
+#include <time.h>
 
 namespace {
 const bool kEnableDemoAlert = false;
 const int kClockRefreshMs = 1000;
 const int kDemoAlertMs = 3000;
 const int kAlertTimeoutMs = 5000;
-const int kSettingsTimeoutMs = 10000;
+const uint64_t kSettingsTimeoutMs = 10000;
 const int kAlarmRepeatMs = 6000;
 const char kDingPath[] = "/tmp/ui/audio/ding.mp3";
 const char kAlarmPath[] = "/tmp/ui/audio/alarm.mp3";
@@ -35,7 +38,8 @@ AppStateManager::AppStateManager()
 	  mUnregisterTimer(NULL),
 	  mState(AppState::IDLE_CLOCK),
 	  mReady(false),
-	  mDemoPending(kEnableDemoAlert) {
+	  mDemoPending(kEnableDemoAlert),
+	  mSettingsLastActivityMs(0) {
 }
 
 AppStateManager::~AppStateManager() {
@@ -46,6 +50,15 @@ AppStateManager& AppStateManager::getInstance() {
 	return instance;
 }
 
+uint64_t AppStateManager::monotonicNowMs() {
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+		return 0;
+	}
+	return static_cast<uint64_t>(ts.tv_sec) * 1000ULL +
+			static_cast<uint64_t>(ts.tv_nsec) / 1000000ULL;
+}
+
 void AppStateManager::bindTimers(RegisterTimerFn registerTimer, UnregisterTimerFn unregisterTimer) {
 	Mutex::Autolock lock(mMutex);
 	mRegisterTimer = registerTimer;
@@ -53,44 +66,61 @@ void AppStateManager::bindTimers(RegisterTimerFn registerTimer, UnregisterTimerF
 }
 
 void AppStateManager::start() {
-	Mutex::Autolock lock(mMutex);
-	if (mReady) {
-		exitState(mState);
-		mReady = false;
-	}
-	cancelTimer(TIMER_CLOCK_REFRESH);
-	cancelTimer(TIMER_DEMO_ALERT);
-	cancelTimer(TIMER_ALERT_TIMEOUT);
-	cancelTimer(TIMER_SETTINGS_TIMEOUT);
-	cancelTimer(TIMER_ALARM_REPEAT);
+	PersistentConfig persisted;
+	const bool loaded = ConfigStore::load(persisted);
 
-	AlarmScheduler &alarm = AlarmScheduler::getInstance();
-	LOGI_TRACE("NightPager alarm enabled=%s", alarm.isEnabled() ? "true" : "false");
-	LOGI_TRACE("NightPager alarm time=%02d:%02d", alarm.getHour(), alarm.getMinute());
+	PendingWork work;
+	{
+		Mutex::Autolock lock(mMutex);
+		if (mReady) {
+			exitState(mState, work);
+			mReady = false;
+		}
+		work.cancelDemo = true;
+		work.cancelAlert = true;
+		work.cancelAlarmRepeat = true;
 
-	setStateLocked(AppState::IDLE_CLOCK);
-	scheduleTimer(TIMER_CLOCK_REFRESH, kClockRefreshMs);
-	if (kEnableDemoAlert && mDemoPending) {
-		scheduleTimer(TIMER_DEMO_ALERT, kDemoAlertMs);
+		if (loaded) {
+			AlarmScheduler::getInstance().applyConfig(persisted.alarm);
+		}
+		const AlarmConfig alarm = AlarmScheduler::getInstance().config();
+		LOGI_TRACE("NightPager alarm config: enabled=%s time=%02d:%02d",
+				alarm.enabled ? "true" : "false", alarm.hour, alarm.minute);
+
+		setStateLocked(AppState::IDLE_CLOCK, work);
+		work.scheduleClock = true;
+		if (kEnableDemoAlert && mDemoPending) {
+			work.scheduleDemo = true;
+		}
 	}
+	flushWork(work);
 }
 
 void AppStateManager::stop() {
-	Mutex::Autolock lock(mMutex);
-	if (mReady) {
-		exitState(mState);
-		mReady = false;
+	PendingWork work;
+	{
+		Mutex::Autolock lock(mMutex);
+		if (mReady) {
+			exitState(mState, work);
+			mReady = false;
+		}
+		work.cancelDemo = true;
+		work.cancelAlert = true;
+		work.cancelAlarmRepeat = true;
 	}
-	cancelTimer(TIMER_CLOCK_REFRESH);
-	cancelTimer(TIMER_DEMO_ALERT);
-	cancelTimer(TIMER_ALERT_TIMEOUT);
-	cancelTimer(TIMER_SETTINGS_TIMEOUT);
-	cancelTimer(TIMER_ALARM_REPEAT);
+	flushWork(work);
+	if (mUnregisterTimer) {
+		mUnregisterTimer(TIMER_CLOCK_REFRESH);
+	}
 }
 
 void AppStateManager::setState(AppState next) {
-	Mutex::Autolock lock(mMutex);
-	setStateLocked(next);
+	PendingWork work;
+	{
+		Mutex::Autolock lock(mMutex);
+		setStateLocked(next, work);
+	}
+	flushWork(work);
 }
 
 AppState AppStateManager::getState() const {
@@ -99,107 +129,130 @@ AppState AppStateManager::getState() const {
 }
 
 void AppStateManager::handleInput(InputEvent event) {
-	Mutex::Autolock lock(mMutex);
-	handleInputLocked(event);
+	PendingWork work;
+	{
+		Mutex::Autolock lock(mMutex);
+		handleInputLocked(event, work);
+	}
+	flushWork(work);
 }
 
 void AppStateManager::handleEvent(AppEvent event) {
-	Mutex::Autolock lock(mMutex);
-	handleEventLocked(event);
+	PendingWork work;
+	{
+		Mutex::Autolock lock(mMutex);
+		handleEventLocked(event, work);
+	}
+	flushWork(work);
 }
 
 bool AppStateManager::onTimer(int id) {
-	Mutex::Autolock lock(mMutex);
-	switch (id) {
-	case TIMER_CLOCK_REFRESH:
-		tickAlarmLocked();
-		if (mState == AppState::IDLE_CLOCK && mReady) {
-			mClock.render(false);
+	PendingWork work;
+	bool keep = true;
+	{
+		Mutex::Autolock lock(mMutex);
+		switch (id) {
+		case TIMER_CLOCK_REFRESH:
+			tickAlarmLocked(work);
+			if (mState == AppState::SETTINGS && mReady) {
+				const uint64_t now = monotonicNowMs();
+				if (now >= mSettingsLastActivityMs &&
+						(now - mSettingsLastActivityMs) >= kSettingsTimeoutMs) {
+					LOGI_TRACE("NightPager settings timeout");
+					setStateLocked(AppState::IDLE_CLOCK, work);
+				}
+			}
+			if (mState == AppState::IDLE_CLOCK && mReady) {
+				work.render = RENDER_CLOCK_TICK;
+			}
+			keep = true;
+			break;
+		case TIMER_DEMO_ALERT:
+			if (mDemoPending) {
+				mDemoPending = false;
+				handleEventLocked(AppEvent::DEMO_ALERT, work);
+			}
+			keep = false;
+			break;
+		case TIMER_ALERT_TIMEOUT:
+			if (mState == AppState::ALERT_ACTIVE) {
+				setStateLocked(AppState::IDLE_CLOCK, work);
+			}
+			keep = false;
+			break;
+		case TIMER_ALARM_REPEAT:
+			if (mState == AppState::ALARM_RINGING) {
+				work.playAlarm = true;
+				keep = true;
+			} else {
+				keep = false;
+			}
+			break;
+		default:
+			keep = true;
+			break;
 		}
-		return true;
-	case TIMER_DEMO_ALERT:
-		if (mDemoPending) {
-			mDemoPending = false;
-			handleEventLocked(AppEvent::DEMO_ALERT);
-		}
-		return false;
-	case TIMER_ALERT_TIMEOUT:
-		if (mState == AppState::ALERT_ACTIVE) {
-			setStateLocked(AppState::IDLE_CLOCK);
-		}
-		return false;
-	case TIMER_SETTINGS_TIMEOUT:
-		if (mState == AppState::SETTINGS) {
-			setStateLocked(AppState::IDLE_CLOCK);
-		}
-		return false;
-	case TIMER_ALARM_REPEAT:
-		if (mState == AppState::ALARM_RINGING) {
-			playAlarmLocked();
-			return true;
-		}
-		return false;
-	default:
-		return true;
 	}
+	flushWork(work);
+	return keep;
 }
 
-void AppStateManager::setStateLocked(AppState next) {
+void AppStateManager::setStateLocked(AppState next, PendingWork &work) {
 	if (mReady && mState == next) {
 		return;
 	}
 	if (mReady) {
-		exitState(mState);
+		exitState(mState, work);
 	}
 	mState = next;
 	mReady = true;
-	enterState(mState);
+	enterState(mState, work);
 }
 
-void AppStateManager::enterState(AppState state) {
+void AppStateManager::enterState(AppState state, PendingWork &work) {
 	LOGI_TRACE("NightPager state: %s", stateName(state));
 	switch (state) {
 	case AppState::IDLE_CLOCK:
-		mClock.render(true);
+		work.render = RENDER_CLOCK_FORCE;
 		break;
 	case AppState::ALERT_ACTIVE:
-		mAlert.render();
-		awtrix::AudioManager::getInstance().playAudio(kDingPath);
-		scheduleTimer(TIMER_ALERT_TIMEOUT, kAlertTimeoutMs);
+		work.render = RENDER_ALERT;
+		work.playDing = true;
+		work.scheduleAlert = true;
 		break;
 	case AppState::SETTINGS:
 		mSettings.begin();
-		scheduleTimer(TIMER_SETTINGS_TIMEOUT, kSettingsTimeoutMs);
+		pokeSettingsActivityLocked();
+		work.render = RENDER_SETTINGS;
 		break;
 	case AppState::ALARM_RINGING:
-		mAlarm.render(AlarmScheduler::getInstance().getHour(),
-				AlarmScheduler::getInstance().getMinute());
-		playAlarmLocked();
-		scheduleTimer(TIMER_ALARM_REPEAT, kAlarmRepeatMs);
+		work.render = RENDER_ALARM;
+		work.playAlarm = true;
+		work.scheduleAlarmRepeat = true;
 		break;
 	}
 }
 
-void AppStateManager::exitState(AppState state) {
+void AppStateManager::exitState(AppState state, PendingWork &work) {
 	switch (state) {
 	case AppState::IDLE_CLOCK:
-		cancelTimer(TIMER_DEMO_ALERT);
+		work.cancelDemo = true;
 		break;
 	case AppState::ALERT_ACTIVE:
-		cancelTimer(TIMER_ALERT_TIMEOUT);
+		work.cancelAlert = true;
 		break;
 	case AppState::SETTINGS:
-		cancelTimer(TIMER_SETTINGS_TIMEOUT);
+		work.saveConfig = true;
 		break;
 	case AppState::ALARM_RINGING:
-		cancelTimer(TIMER_ALARM_REPEAT);
-		stopAlarmAudio();
+		work.cancelAlarmRepeat = true;
+		work.stopAlarm = true;
 		LOGI_TRACE("NightPager alarm stopped");
 		break;
 	}
 }
 
-void AppStateManager::handleInputLocked(InputEvent event) {
+void AppStateManager::handleInputLocked(InputEvent event, PendingWork &work) {
 	if (!mReady) {
 		return;
 	}
@@ -211,7 +264,7 @@ void AppStateManager::handleInputLocked(InputEvent event) {
 		case InputEvent::ROTATE_RIGHT:
 		case InputEvent::CLICK:
 		case InputEvent::LONG_PRESS:
-			setStateLocked(AppState::SETTINGS);
+			setStateLocked(AppState::SETTINGS, work);
 			break;
 		}
 		break;
@@ -221,21 +274,21 @@ void AppStateManager::handleInputLocked(InputEvent event) {
 		switch (event) {
 		case InputEvent::ROTATE_LEFT:
 			mSettings.adjust(-1);
-			cancelTimer(TIMER_SETTINGS_TIMEOUT);
-			scheduleTimer(TIMER_SETTINGS_TIMEOUT, kSettingsTimeoutMs);
+			pokeSettingsActivityLocked();
+			work.render = RENDER_SETTINGS;
 			break;
 		case InputEvent::ROTATE_RIGHT:
 			mSettings.adjust(1);
-			cancelTimer(TIMER_SETTINGS_TIMEOUT);
-			scheduleTimer(TIMER_SETTINGS_TIMEOUT, kSettingsTimeoutMs);
+			pokeSettingsActivityLocked();
+			work.render = RENDER_SETTINGS;
 			break;
 		case InputEvent::CLICK:
 		case InputEvent::LONG_PRESS:
 			if (mSettings.advance()) {
-				setStateLocked(AppState::IDLE_CLOCK);
+				setStateLocked(AppState::IDLE_CLOCK, work);
 			} else {
-				cancelTimer(TIMER_SETTINGS_TIMEOUT);
-				scheduleTimer(TIMER_SETTINGS_TIMEOUT, kSettingsTimeoutMs);
+				pokeSettingsActivityLocked();
+				work.render = RENDER_SETTINGS;
 			}
 			break;
 		}
@@ -244,7 +297,7 @@ void AppStateManager::handleInputLocked(InputEvent event) {
 		switch (event) {
 		case InputEvent::CLICK:
 		case InputEvent::LONG_PRESS:
-			setStateLocked(AppState::IDLE_CLOCK);
+			setStateLocked(AppState::IDLE_CLOCK, work);
 			break;
 		case InputEvent::ROTATE_LEFT:
 		case InputEvent::ROTATE_RIGHT:
@@ -254,11 +307,11 @@ void AppStateManager::handleInputLocked(InputEvent event) {
 	}
 }
 
-void AppStateManager::handleEventLocked(AppEvent event) {
+void AppStateManager::handleEventLocked(AppEvent event, PendingWork &work) {
 	switch (event) {
 	case AppEvent::ALARM_DUE:
 		if (mState != AppState::ALARM_RINGING) {
-			setStateLocked(AppState::ALARM_RINGING);
+			setStateLocked(AppState::ALARM_RINGING, work);
 		}
 		break;
 	case AppEvent::DEMO_ALERT:
@@ -267,13 +320,13 @@ void AppStateManager::handleEventLocked(AppEvent event) {
 		}
 		if (mState == AppState::IDLE_CLOCK && mReady) {
 			LOGI_TRACE("NightPager alert demo");
-			setStateLocked(AppState::ALERT_ACTIVE);
+			setStateLocked(AppState::ALERT_ACTIVE, work);
 		}
 		break;
 	}
 }
 
-void AppStateManager::tickAlarmLocked() {
+void AppStateManager::tickAlarmLocked(PendingWork &work) {
 	time_t now = time(NULL);
 	struct tm local;
 	if (!localtime_r(&now, &local)) {
@@ -281,26 +334,73 @@ void AppStateManager::tickAlarmLocked() {
 	}
 	if (AlarmScheduler::getInstance().tick(local)) {
 		LOGI_TRACE("NightPager alarm due");
-		handleEventLocked(AppEvent::ALARM_DUE);
+		handleEventLocked(AppEvent::ALARM_DUE, work);
 	}
 }
 
-void AppStateManager::playAlarmLocked() {
-	awtrix::AudioManager::getInstance().playAudio(kAlarmPath);
+void AppStateManager::pokeSettingsActivityLocked() {
+	mSettingsLastActivityMs = monotonicNowMs();
+	LOGI_TRACE("NightPager settings activity");
 }
 
-void AppStateManager::stopAlarmAudio() {
-	awtrix::AudioManager::getInstance().stopAudio();
-}
-
-void AppStateManager::scheduleTimer(int id, int timeMs) {
-	if (mRegisterTimer) {
-		mRegisterTimer(id, timeMs);
+void AppStateManager::flushWork(const PendingWork &work) {
+	if (work.cancelDemo && mUnregisterTimer) {
+		mUnregisterTimer(TIMER_DEMO_ALERT);
 	}
-}
+	if (work.cancelAlert && mUnregisterTimer) {
+		mUnregisterTimer(TIMER_ALERT_TIMEOUT);
+	}
+	if (work.cancelAlarmRepeat && mUnregisterTimer) {
+		mUnregisterTimer(TIMER_ALARM_REPEAT);
+	}
+	if (work.scheduleClock && mRegisterTimer) {
+		mRegisterTimer(TIMER_CLOCK_REFRESH, kClockRefreshMs);
+	}
+	if (work.scheduleDemo && mRegisterTimer) {
+		mRegisterTimer(TIMER_DEMO_ALERT, kDemoAlertMs);
+	}
+	if (work.scheduleAlert && mRegisterTimer) {
+		mRegisterTimer(TIMER_ALERT_TIMEOUT, kAlertTimeoutMs);
+	}
+	if (work.scheduleAlarmRepeat && mRegisterTimer) {
+		mRegisterTimer(TIMER_ALARM_REPEAT, kAlarmRepeatMs);
+	}
 
-void AppStateManager::cancelTimer(int id) {
-	if (mUnregisterTimer) {
-		mUnregisterTimer(id);
+	if (work.saveConfig) {
+		PersistentConfig persisted;
+		persisted.version = 1;
+		persisted.alarm = AlarmScheduler::getInstance().config();
+		ConfigStore::save(persisted);
+	}
+
+	if (work.stopAlarm) {
+		awtrix::AudioManager::getInstance().stopAudio();
+	}
+	if (work.playDing) {
+		awtrix::AudioManager::getInstance().playAudio(kDingPath);
+	}
+	if (work.playAlarm) {
+		awtrix::AudioManager::getInstance().playAudio(kAlarmPath);
+	}
+
+	switch (work.render) {
+	case RENDER_CLOCK_FORCE:
+		mClock.render(true);
+		break;
+	case RENDER_CLOCK_TICK:
+		mClock.render(false);
+		break;
+	case RENDER_ALERT:
+		mAlert.render();
+		break;
+	case RENDER_SETTINGS:
+		mSettings.render();
+		break;
+	case RENDER_ALARM:
+		mAlarm.render(AlarmScheduler::getInstance().getHour(),
+				AlarmScheduler::getInstance().getMinute());
+		break;
+	case RENDER_NONE:
+		break;
 	}
 }

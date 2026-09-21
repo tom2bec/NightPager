@@ -9,6 +9,7 @@
 #include "pages/SettingsPage.h"
 #include "pages/AlarmPage.h"
 #include "system/Mutex.h"
+#include <stdint.h>
 
 class AppStateManager {
 public:
@@ -28,21 +29,59 @@ public:
 	bool onTimer(int id);
 
 private:
+	enum RenderRequest {
+		RENDER_NONE = 0,
+		RENDER_CLOCK_FORCE,
+		RENDER_CLOCK_TICK,
+		RENDER_ALERT,
+		RENDER_SETTINGS,
+		RENDER_ALARM
+	};
+
+	struct PendingWork {
+		bool saveConfig;
+		bool playDing;
+		bool playAlarm;
+		bool stopAlarm;
+		bool cancelDemo;
+		bool cancelAlert;
+		bool cancelAlarmRepeat;
+		bool scheduleClock;
+		bool scheduleDemo;
+		bool scheduleAlert;
+		bool scheduleAlarmRepeat;
+		RenderRequest render;
+
+		PendingWork()
+			: saveConfig(false),
+			  playDing(false),
+			  playAlarm(false),
+			  stopAlarm(false),
+			  cancelDemo(false),
+			  cancelAlert(false),
+			  cancelAlarmRepeat(false),
+			  scheduleClock(false),
+			  scheduleDemo(false),
+			  scheduleAlert(false),
+			  scheduleAlarmRepeat(false),
+			  render(RENDER_NONE) {
+		}
+	};
+
 	AppStateManager();
 	~AppStateManager();
 	AppStateManager(const AppStateManager&);
 	AppStateManager& operator=(const AppStateManager&);
 
-	void setStateLocked(AppState next);
-	void enterState(AppState state);
-	void exitState(AppState state);
-	void handleInputLocked(InputEvent event);
-	void handleEventLocked(AppEvent event);
-	void tickAlarmLocked();
-	void playAlarmLocked();
-	void stopAlarmAudio();
-	void scheduleTimer(int id, int timeMs);
-	void cancelTimer(int id);
+	static uint64_t monotonicNowMs();
+	void setStateLocked(AppState next, PendingWork &work);
+	void enterState(AppState state, PendingWork &work);
+	void exitState(AppState state, PendingWork &work);
+	void handleInputLocked(InputEvent event, PendingWork &work);
+	void handleEventLocked(AppEvent event, PendingWork &work);
+	void tickAlarmLocked(PendingWork &work);
+	void pokeSettingsActivityLocked();
+	void flushWork(const PendingWork &work);
 
 	mutable Mutex mMutex;
 	RegisterTimerFn mRegisterTimer;
@@ -50,6 +89,7 @@ private:
 	AppState mState;
 	bool mReady;
 	bool mDemoPending;
+	uint64_t mSettingsLastActivityMs;
 	ClockPage mClock;
 	AlertPage mAlert;
 	SettingsPage mSettings;

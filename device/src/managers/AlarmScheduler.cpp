@@ -1,9 +1,17 @@
 #include "managers/AlarmScheduler.h"
 #include "base/log.h"
 
+namespace {
+const bool kDevDefaultNowPlusOne = false;
+}
+
 AlarmScheduler::AlarmScheduler()
 	: mLastTriggeredOccurrenceKey(0) {
-	applyDefaultDevTime();
+	if (kDevDefaultNowPlusOne) {
+		applyDefaultDevTime();
+	} else {
+		applySafeDefaults();
+	}
 }
 
 AlarmScheduler::~AlarmScheduler() {
@@ -42,6 +50,19 @@ long long AlarmScheduler::occurrenceKey(const struct tm &local) {
 	const long long minute = local.tm_min;
 	return year * 100000000LL + month * 1000000LL + day * 10000LL +
 			hour * 100LL + minute;
+}
+
+void AlarmScheduler::applySafeDefaults() {
+	mConfig.enabled = false;
+	mConfig.hour = 7;
+	mConfig.minute = 0;
+}
+
+void AlarmScheduler::applyConfig(const AlarmConfig &config) {
+	Mutex::Autolock lock(mMutex);
+	mConfig.enabled = config.enabled;
+	mConfig.hour = clampHour(config.hour);
+	mConfig.minute = clampMinute(config.minute);
 }
 
 void AlarmScheduler::applyDefaultDevTime() {

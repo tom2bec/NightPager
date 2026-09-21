@@ -35,12 +35,10 @@ void SettingsPage::onExit() {
 
 void SettingsPage::begin() {
 	mScreen = SCREEN_ALARM_ENABLE;
-	render();
 }
 
 void SettingsPage::adjust(int delta) {
 	applyRotation(delta);
-	render();
 }
 
 bool SettingsPage::advance() {
@@ -48,7 +46,6 @@ bool SettingsPage::advance() {
 		return true;
 	}
 	mScreen += 1;
-	render();
 	return false;
 }
 

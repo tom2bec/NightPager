@@ -18,6 +18,7 @@ public:
 	int getMinute() const;
 
 	AlarmConfig config() const;
+	void applyConfig(const AlarmConfig &config);
 	bool shouldTrigger(const struct tm &local) const;
 	bool tick(const struct tm &local);
 
@@ -30,6 +31,7 @@ private:
 	static int clampHour(int hour);
 	static int clampMinute(int minute);
 	static long long occurrenceKey(const struct tm &local);
+	void applySafeDefaults();
 	void applyDefaultDevTime();
 
 	mutable Mutex mMutex;
