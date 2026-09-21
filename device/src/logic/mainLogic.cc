@@ -2,6 +2,7 @@
 #include "managers/AudioManager.h"
 #include "managers/KeyManager.h"
 #include "managers/InputManager.h"
+#include "managers/TimeManager.h"
 #include "app/AppStateManager.h"
 #include "mcuProtocol/mcuProtoParse.h"
 #include "base/log.h"
@@ -35,6 +36,8 @@ static void onUI_init() {
 	initialized = true;
 
 	SystemProperties::setString("sys.zkapp.state", "running");
+
+	TimeManager::initialize();
 
 	McuManager::getInstance().initialize(
 		new PixelMcuProto::McuParse("/dev/ttyS1", 1500000));

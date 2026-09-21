@@ -4,6 +4,8 @@
 #include "managers/AlarmScheduler.h"
 #include "managers/AudioManager.h"
 #include "managers/ConfigStore.h"
+#include "managers/TimeManager.h"
+#include <utils/GpioHelper.h>
 #include "base/log.h"
 #include <ctime>
 #include <time.h>
@@ -14,6 +16,7 @@ const int kClockRefreshMs = 1000;
 const int kDemoAlertMs = 3000;
 const int kAlertTimeoutMs = 5000;
 const uint64_t kSettingsTimeoutMs = 10000;
+const uint64_t kDisplaySleepMs = 10000;
 const int kAlarmRepeatMs = 6000;
 const char kDingPath[] = "/tmp/ui/audio/ding.mp3";
 const char kAlarmPath[] = "/tmp/ui/audio/alarm.mp3";
@@ -31,6 +34,14 @@ const char *stateName(AppState state) {
 	}
 	return "?";
 }
+
+void setWifiIndicator(bool on) {
+	if (GpioHelper::output("GPIO_06", on ? 1 : 0) != 0) {
+		LOGE_TRACE("NightPager wifi indicator %s failed", on ? "on" : "off");
+		return;
+	}
+	LOGI_TRACE("NightPager wifi indicator %s", on ? "on" : "off");
+}
 }
 
 AppStateManager::AppStateManager()
@@ -39,7 +50,10 @@ AppStateManager::AppStateManager()
 	  mState(AppState::IDLE_CLOCK),
 	  mReady(false),
 	  mDemoPending(kEnableDemoAlert),
-	  mSettingsLastActivityMs(0) {
+	  mSettingsCommitOnExit(true),
+	  mDisplaySleeping(false),
+	  mSettingsLastActivityMs(0),
+	  mLastUserActivityMs(0) {
 }
 
 AppStateManager::~AppStateManager() {
@@ -162,8 +176,16 @@ bool AppStateManager::onTimer(int id) {
 					setStateLocked(AppState::IDLE_CLOCK, work);
 				}
 			}
-			if (mState == AppState::IDLE_CLOCK && mReady) {
-				work.render = RENDER_CLOCK_TICK;
+			if (mState == AppState::IDLE_CLOCK && mReady && !mDisplaySleeping) {
+				const uint64_t now = monotonicNowMs();
+				if (now >= mLastUserActivityMs &&
+						(now - mLastUserActivityMs) >= kDisplaySleepMs) {
+					setDisplaySleepingLocked(true, work);
+					work.render = RENDER_BLACK;
+					LOGI_TRACE("NightPager display sleep");
+				} else if (work.render == RENDER_NONE) {
+					work.render = RENDER_CLOCK_TICK;
+				}
 			}
 			keep = true;
 			break;
@@ -213,19 +235,25 @@ void AppStateManager::enterState(AppState state, PendingWork &work) {
 	LOGI_TRACE("NightPager state: %s", stateName(state));
 	switch (state) {
 	case AppState::IDLE_CLOCK:
+		setDisplaySleepingLocked(false, work);
+		pokeUserActivityLocked();
 		work.render = RENDER_CLOCK_FORCE;
 		break;
 	case AppState::ALERT_ACTIVE:
+		setDisplaySleepingLocked(false, work);
 		work.render = RENDER_ALERT;
 		work.playDing = true;
 		work.scheduleAlert = true;
 		break;
 	case AppState::SETTINGS:
+		setDisplaySleepingLocked(false, work);
+		mSettingsCommitOnExit = true;
 		mSettings.begin();
 		pokeSettingsActivityLocked();
 		work.render = RENDER_SETTINGS;
 		break;
 	case AppState::ALARM_RINGING:
+		setDisplaySleepingLocked(false, work);
 		work.render = RENDER_ALARM;
 		work.playAlarm = true;
 		work.scheduleAlarmRepeat = true;
@@ -242,7 +270,15 @@ void AppStateManager::exitState(AppState state, PendingWork &work) {
 		work.cancelAlert = true;
 		break;
 	case AppState::SETTINGS:
-		work.saveConfig = true;
+		if (mSettingsCommitOnExit) {
+			const AlarmConfig draft = mSettings.draft();
+			AlarmScheduler::getInstance().applyConfig(draft);
+			work.saveConfig = true;
+			LOGI_TRACE("NightPager alarm edit commit=%02d:%02d",
+					draft.hour, draft.minute);
+		} else {
+			LOGI_TRACE("NightPager alarm edit cancelled");
+		}
 		break;
 	case AppState::ALARM_RINGING:
 		work.cancelAlarmRepeat = true;
@@ -259,11 +295,18 @@ void AppStateManager::handleInputLocked(InputEvent event, PendingWork &work) {
 
 	switch (mState) {
 	case AppState::IDLE_CLOCK:
+		if (mDisplaySleeping) {
+			if (event == InputEvent::CLICK) {
+				wakeDisplayLocked(work);
+			}
+			break;
+		}
 		switch (event) {
 		case InputEvent::ROTATE_LEFT:
 		case InputEvent::ROTATE_RIGHT:
 		case InputEvent::CLICK:
 		case InputEvent::LONG_PRESS:
+			pokeUserActivityLocked();
 			setStateLocked(AppState::SETTINGS, work);
 			break;
 		}
@@ -310,6 +353,9 @@ void AppStateManager::handleInputLocked(InputEvent event, PendingWork &work) {
 void AppStateManager::handleEventLocked(AppEvent event, PendingWork &work) {
 	switch (event) {
 	case AppEvent::ALARM_DUE:
+		if (mState == AppState::SETTINGS) {
+			mSettingsCommitOnExit = false;
+		}
 		if (mState != AppState::ALARM_RINGING) {
 			setStateLocked(AppState::ALARM_RINGING, work);
 		}
@@ -327,9 +373,8 @@ void AppStateManager::handleEventLocked(AppEvent event, PendingWork &work) {
 }
 
 void AppStateManager::tickAlarmLocked(PendingWork &work) {
-	time_t now = time(NULL);
 	struct tm local;
-	if (!localtime_r(&now, &local)) {
+	if (!TimeManager::getLocalTime(local)) {
 		return;
 	}
 	if (AlarmScheduler::getInstance().tick(local)) {
@@ -341,6 +386,25 @@ void AppStateManager::tickAlarmLocked(PendingWork &work) {
 void AppStateManager::pokeSettingsActivityLocked() {
 	mSettingsLastActivityMs = monotonicNowMs();
 	LOGI_TRACE("NightPager settings activity");
+}
+
+void AppStateManager::pokeUserActivityLocked() {
+	mLastUserActivityMs = monotonicNowMs();
+}
+
+void AppStateManager::setDisplaySleepingLocked(bool sleeping, PendingWork &work) {
+	if (mDisplaySleeping == sleeping) {
+		return;
+	}
+	mDisplaySleeping = sleeping;
+	work.wifiIndicator = sleeping ? WIFI_INDICATOR_OFF : WIFI_INDICATOR_ON;
+}
+
+void AppStateManager::wakeDisplayLocked(PendingWork &work) {
+	setDisplaySleepingLocked(false, work);
+	pokeUserActivityLocked();
+	work.render = RENDER_CLOCK_FORCE;
+	LOGI_TRACE("NightPager display wake");
 }
 
 void AppStateManager::flushWork(const PendingWork &work) {
@@ -383,6 +447,10 @@ void AppStateManager::flushWork(const PendingWork &work) {
 		awtrix::AudioManager::getInstance().playAudio(kAlarmPath);
 	}
 
+	if (work.wifiIndicator == WIFI_INDICATOR_ON) {
+		setWifiIndicator(true);
+	}
+
 	switch (work.render) {
 	case RENDER_CLOCK_FORCE:
 		mClock.render(true);
@@ -400,7 +468,14 @@ void AppStateManager::flushWork(const PendingWork &work) {
 		mAlarm.render(AlarmScheduler::getInstance().getHour(),
 				AlarmScheduler::getInstance().getMinute());
 		break;
+	case RENDER_BLACK:
+		mClock.showBlack();
+		break;
 	case RENDER_NONE:
 		break;
+	}
+
+	if (work.wifiIndicator == WIFI_INDICATOR_OFF) {
+		setWifiIndicator(false);
 	}
 }

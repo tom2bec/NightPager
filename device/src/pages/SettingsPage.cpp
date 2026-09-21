@@ -35,6 +35,9 @@ void SettingsPage::onExit() {
 
 void SettingsPage::begin() {
 	mScreen = SCREEN_ALARM_ENABLE;
+	mAlarmDraft = AlarmScheduler::getInstance().config();
+	LOGI_TRACE("NightPager alarm edit begin active=%02d:%02d",
+			mAlarmDraft.hour, mAlarmDraft.minute);
 }
 
 void SettingsPage::adjust(int delta) {
@@ -49,31 +52,37 @@ bool SettingsPage::advance() {
 	return false;
 }
 
-void SettingsPage::applyRotation(int delta) {
-	AlarmScheduler &alarm = AlarmScheduler::getInstance();
+void SettingsPage::logDraft() const {
+	LOGI_TRACE("NightPager alarm draft=%02d:%02d",
+			mAlarmDraft.hour, mAlarmDraft.minute);
+}
 
+void SettingsPage::applyRotation(int delta) {
 	switch (mScreen) {
 	case SCREEN_ALARM_ENABLE:
-		alarm.setEnabled(!alarm.isEnabled());
+		mAlarmDraft.enabled = !mAlarmDraft.enabled;
+		logDraft();
 		break;
 	case SCREEN_HOUR: {
-		int hour = alarm.getHour() + (delta >= 0 ? 1 : -1);
+		int hour = mAlarmDraft.hour + (delta >= 0 ? 1 : -1);
 		if (hour > 23) {
 			hour = 0;
 		} else if (hour < 0) {
 			hour = 23;
 		}
-		alarm.setHour(hour);
+		mAlarmDraft.hour = hour;
+		logDraft();
 		break;
 	}
 	case SCREEN_MINUTE: {
-		int minute = alarm.getMinute() + (delta >= 0 ? 1 : -1);
+		int minute = mAlarmDraft.minute + (delta >= 0 ? 1 : -1);
 		if (minute > 59) {
 			minute = 0;
 		} else if (minute < 0) {
 			minute = 59;
 		}
-		alarm.setMinute(minute);
+		mAlarmDraft.minute = minute;
+		logDraft();
 		break;
 	}
 	case SCREEN_BRIGHT: {
@@ -105,19 +114,18 @@ void SettingsPage::drawCentered(const char *label, const char *value) {
 }
 
 void SettingsPage::render() {
-	AlarmScheduler &alarm = AlarmScheduler::getInstance();
 	char value[8];
 
 	switch (mScreen) {
 	case SCREEN_ALARM_ENABLE:
-		drawCentered("ALARM", alarm.isEnabled() ? "ON" : "OFF");
+		drawCentered("ALARM", mAlarmDraft.enabled ? "ON" : "OFF");
 		break;
 	case SCREEN_HOUR:
-		snprintf(value, sizeof(value), "%02d", alarm.getHour());
+		snprintf(value, sizeof(value), "%02d", mAlarmDraft.hour);
 		drawCentered("HOUR", value);
 		break;
 	case SCREEN_MINUTE:
-		snprintf(value, sizeof(value), "%02d", alarm.getMinute());
+		snprintf(value, sizeof(value), "%02d", mAlarmDraft.minute);
 		drawCentered("MIN", value);
 		break;
 	case SCREEN_BRIGHT:

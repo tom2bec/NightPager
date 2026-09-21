@@ -1,4 +1,5 @@
 #include "managers/AlarmScheduler.h"
+#include "managers/TimeManager.h"
 #include "base/log.h"
 
 namespace {
@@ -66,9 +67,8 @@ void AlarmScheduler::applyConfig(const AlarmConfig &config) {
 }
 
 void AlarmScheduler::applyDefaultDevTime() {
-	time_t now = time(NULL);
 	struct tm local;
-	if (!localtime_r(&now, &local)) {
+	if (!TimeManager::getLocalTime(local)) {
 		mConfig.enabled = true;
 		mConfig.hour = 0;
 		mConfig.minute = 1;

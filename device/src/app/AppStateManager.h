@@ -35,7 +35,14 @@ private:
 		RENDER_CLOCK_TICK,
 		RENDER_ALERT,
 		RENDER_SETTINGS,
-		RENDER_ALARM
+		RENDER_ALARM,
+		RENDER_BLACK
+	};
+
+	enum WifiIndicatorRequest {
+		WIFI_INDICATOR_NONE = 0,
+		WIFI_INDICATOR_OFF,
+		WIFI_INDICATOR_ON
 	};
 
 	struct PendingWork {
@@ -51,6 +58,7 @@ private:
 		bool scheduleAlert;
 		bool scheduleAlarmRepeat;
 		RenderRequest render;
+		WifiIndicatorRequest wifiIndicator;
 
 		PendingWork()
 			: saveConfig(false),
@@ -64,7 +72,8 @@ private:
 			  scheduleDemo(false),
 			  scheduleAlert(false),
 			  scheduleAlarmRepeat(false),
-			  render(RENDER_NONE) {
+			  render(RENDER_NONE),
+			  wifiIndicator(WIFI_INDICATOR_NONE) {
 		}
 	};
 
@@ -81,6 +90,9 @@ private:
 	void handleEventLocked(AppEvent event, PendingWork &work);
 	void tickAlarmLocked(PendingWork &work);
 	void pokeSettingsActivityLocked();
+	void pokeUserActivityLocked();
+	void setDisplaySleepingLocked(bool sleeping, PendingWork &work);
+	void wakeDisplayLocked(PendingWork &work);
 	void flushWork(const PendingWork &work);
 
 	mutable Mutex mMutex;
@@ -89,7 +101,10 @@ private:
 	AppState mState;
 	bool mReady;
 	bool mDemoPending;
+	bool mSettingsCommitOnExit;
+	bool mDisplaySleeping;
 	uint64_t mSettingsLastActivityMs;
+	uint64_t mLastUserActivityMs;
 	ClockPage mClock;
 	AlertPage mAlert;
 	SettingsPage mSettings;

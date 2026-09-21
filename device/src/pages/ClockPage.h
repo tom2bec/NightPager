@@ -15,6 +15,7 @@ public:
 	virtual void onExit();
 
 	void render(bool force);
+	void showBlack();
 
 private:
 	Surface mSurface;

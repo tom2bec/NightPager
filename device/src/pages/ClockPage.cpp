@@ -1,7 +1,7 @@
 #include "pages/ClockPage.h"
+#include "managers/TimeManager.h"
 #include "utils/Painter.h"
 #include <cstdio>
-#include <ctime>
 
 namespace {
 const int kWidth = 52;
@@ -30,9 +30,8 @@ void ClockPage::onExit() {
 }
 
 void ClockPage::render(bool force) {
-	time_t now = time(NULL);
 	struct tm local;
-	if (!localtime_r(&now, &local)) {
+	if (!TimeManager::getLocalTime(local)) {
 		return;
 	}
 
@@ -51,6 +50,14 @@ void ClockPage::render(bool force) {
 	const int textWidth = painter.getTextWidth(text);
 	const int x = (kWidth - textWidth) / 2;
 	painter.drawText(mSurface, x, 10, text, kWhite);
+	mSurface.extractRGB(mRgb);
+	sendLedData(mRgb);
+}
+
+void ClockPage::showBlack() {
+	mLastHour = -1;
+	mLastMinute = -1;
+	mSurface.clear();
 	mSurface.extractRGB(mRgb);
 	sendLedData(mRgb);
 }
