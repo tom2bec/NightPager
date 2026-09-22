@@ -57,7 +57,7 @@ ifneq ($(wildcard $(PKG)/device-audio/lib/libzkmedia.so),)
 DEVICE_AUDIO_LIBS += -lzkmedia
 endif
 LIBS    := -Wl,--start-group -leasyui -lzkhardware -llog -lbase-utility -ltransfer-protocols \
-           -laudio-utility -lbase-json \
+           -laudio-utility -lbase-json -lpthread \
            -lavformat -lavcodec -lavfilter -lavdevice -lswscale -lswresample -lavutil -lz \
            $(DEVICE_AUDIO_LIBS) $(EXTRA_LIBS) -Wl,--end-group
 

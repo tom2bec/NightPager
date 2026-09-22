@@ -1,4 +1,5 @@
 #include "app/AppStateManager.h"
+#include "app/AppEventQueue.h"
 #include "app/TimerId.h"
 #include "app/PersistentConfig.h"
 #include "managers/AlarmScheduler.h"
@@ -14,7 +15,6 @@ namespace {
 const bool kEnableDemoAlert = false;
 const int kClockRefreshMs = 1000;
 const int kDemoAlertMs = 3000;
-const int kAlertTimeoutMs = 5000;
 const uint64_t kSettingsTimeoutMs = 10000;
 const uint64_t kDisplaySleepMs = 10000;
 const int kAlarmRepeatMs = 6000;
@@ -52,8 +52,10 @@ AppStateManager::AppStateManager()
 	  mDemoPending(kEnableDemoAlert),
 	  mSettingsCommitOnExit(true),
 	  mDisplaySleeping(false),
+	  mAlertSound(true),
 	  mSettingsLastActivityMs(0),
-	  mLastUserActivityMs(0) {
+	  mLastUserActivityMs(0),
+	  mAlertDeadlineMs(0) {
 }
 
 AppStateManager::~AppStateManager() {
@@ -160,6 +162,15 @@ void AppStateManager::handleEvent(AppEvent event) {
 	flushWork(work);
 }
 
+void AppStateManager::handleAlert(const AlertPayload &payload) {
+	PendingWork work;
+	{
+		Mutex::Autolock lock(mMutex);
+		handleAlertLocked(payload, work);
+	}
+	flushWork(work);
+}
+
 bool AppStateManager::onTimer(int id) {
 	PendingWork work;
 	bool keep = true;
@@ -176,6 +187,13 @@ bool AppStateManager::onTimer(int id) {
 					setStateLocked(AppState::IDLE_CLOCK, work);
 				}
 			}
+			if (mState == AppState::ALERT_ACTIVE && mReady) {
+				const uint64_t now = monotonicNowMs();
+				if (now >= mAlertDeadlineMs) {
+					setStateLocked(AppState::IDLE_CLOCK, work);
+				}
+			}
+			drainAlertQueueLocked(work);
 			if (mState == AppState::IDLE_CLOCK && mReady && !mDisplaySleeping) {
 				const uint64_t now = monotonicNowMs();
 				if (now >= mLastUserActivityMs &&
@@ -242,8 +260,9 @@ void AppStateManager::enterState(AppState state, PendingWork &work) {
 	case AppState::ALERT_ACTIVE:
 		setDisplaySleepingLocked(false, work);
 		work.render = RENDER_ALERT;
-		work.playDing = true;
-		work.scheduleAlert = true;
+		work.playDing = mAlertSound;
+		mAlertDeadlineMs = monotonicNowMs() +
+				static_cast<uint64_t>(mAlertPayload.durationSeconds) * 1000ULL;
 		break;
 	case AppState::SETTINGS:
 		setDisplaySleepingLocked(false, work);
@@ -360,15 +379,51 @@ void AppStateManager::handleEventLocked(AppEvent event, PendingWork &work) {
 			setStateLocked(AppState::ALARM_RINGING, work);
 		}
 		break;
-	case AppEvent::DEMO_ALERT:
+	case AppEvent::DEMO_ALERT: {
 		if (mState == AppState::ALARM_RINGING) {
 			return;
 		}
 		if (mState == AppState::IDLE_CLOCK && mReady) {
-			LOGI_TRACE("NightPager alert demo");
-			setStateLocked(AppState::ALERT_ACTIVE, work);
+			AlertPayload demo;
+			demo.title = "ALERT";
+			demo.message = "NIGHTPAGER";
+			demo.durationSeconds = 5;
+			demo.sound = true;
+			handleAlertLocked(demo, work);
 		}
 		break;
+	}
+	case AppEvent::ALERT_RECEIVED:
+		break;
+	}
+}
+
+void AppStateManager::handleAlertLocked(const AlertPayload &payload, PendingWork &work) {
+	if (!mReady || mState == AppState::ALARM_RINGING) {
+		return;
+	}
+	mAlertPayload = payload;
+	mAlertSound = payload.sound;
+	LOGI_TRACE("NightPager alert title=%s duration=%d sound=%s",
+			payload.title.c_str(),
+			payload.durationSeconds,
+			payload.sound ? "true" : "false");
+	if (mState == AppState::SETTINGS) {
+		mSettingsCommitOnExit = false;
+	}
+	setStateLocked(AppState::ALERT_ACTIVE, work);
+}
+
+void AppStateManager::drainAlertQueueLocked(PendingWork &work) {
+	if (!mReady) {
+		return;
+	}
+	if (mState == AppState::ALARM_RINGING || mState == AppState::ALERT_ACTIVE) {
+		return;
+	}
+	AlertPayload incoming;
+	if (AppEventQueue::getInstance().tryPop(incoming)) {
+		handleAlertLocked(incoming, work);
 	}
 }
 
@@ -423,9 +478,6 @@ void AppStateManager::flushWork(const PendingWork &work) {
 	if (work.scheduleDemo && mRegisterTimer) {
 		mRegisterTimer(TIMER_DEMO_ALERT, kDemoAlertMs);
 	}
-	if (work.scheduleAlert && mRegisterTimer) {
-		mRegisterTimer(TIMER_ALERT_TIMEOUT, kAlertTimeoutMs);
-	}
 	if (work.scheduleAlarmRepeat && mRegisterTimer) {
 		mRegisterTimer(TIMER_ALARM_REPEAT, kAlarmRepeatMs);
 	}
@@ -459,7 +511,7 @@ void AppStateManager::flushWork(const PendingWork &work) {
 		mClock.render(false);
 		break;
 	case RENDER_ALERT:
-		mAlert.render();
+		mAlert.render(mAlertPayload.title, mAlertPayload.message);
 		break;
 	case RENDER_SETTINGS:
 		mSettings.render();

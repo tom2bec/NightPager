@@ -3,6 +3,7 @@
 #include "managers/KeyManager.h"
 #include "managers/InputManager.h"
 #include "managers/TimeManager.h"
+#include "managers/HttpServer.h"
 #include "app/AppStateManager.h"
 #include "mcuProtocol/mcuProtoParse.h"
 #include "base/log.h"
@@ -51,6 +52,7 @@ static void onUI_init() {
 
 	AppStateManager::getInstance().bindTimers(registerAppTimer, unregisterAppTimer);
 	KeyManager::getInstance().start();
+	HttpServer::getInstance().start();
 }
 
 static void onUI_intent(const Intent *intentPtr) {
@@ -68,6 +70,7 @@ static void onUI_hide() {
 }
 
 static void onUI_quit() {
+	HttpServer::getInstance().stop();
 	AppStateManager::getInstance().stop();
 	InputManager::getInstance().stop();
 }

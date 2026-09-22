@@ -3,7 +3,8 @@
 
 enum class AppEvent {
 	ALARM_DUE,
-	DEMO_ALERT
+	DEMO_ALERT,
+	ALERT_RECEIVED
 };
 
 #endif

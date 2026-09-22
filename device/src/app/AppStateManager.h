@@ -3,6 +3,7 @@
 
 #include "app/AppState.h"
 #include "app/AppEvent.h"
+#include "app/AlertPayload.h"
 #include "app/InputEvent.h"
 #include "pages/ClockPage.h"
 #include "pages/AlertPage.h"
@@ -26,6 +27,7 @@ public:
 	AppState getState() const;
 	void handleInput(InputEvent event);
 	void handleEvent(AppEvent event);
+	void handleAlert(const AlertPayload &payload);
 	bool onTimer(int id);
 
 private:
@@ -55,7 +57,6 @@ private:
 		bool cancelAlarmRepeat;
 		bool scheduleClock;
 		bool scheduleDemo;
-		bool scheduleAlert;
 		bool scheduleAlarmRepeat;
 		RenderRequest render;
 		WifiIndicatorRequest wifiIndicator;
@@ -70,7 +71,6 @@ private:
 			  cancelAlarmRepeat(false),
 			  scheduleClock(false),
 			  scheduleDemo(false),
-			  scheduleAlert(false),
 			  scheduleAlarmRepeat(false),
 			  render(RENDER_NONE),
 			  wifiIndicator(WIFI_INDICATOR_NONE) {
@@ -88,6 +88,8 @@ private:
 	void exitState(AppState state, PendingWork &work);
 	void handleInputLocked(InputEvent event, PendingWork &work);
 	void handleEventLocked(AppEvent event, PendingWork &work);
+	void handleAlertLocked(const AlertPayload &payload, PendingWork &work);
+	void drainAlertQueueLocked(PendingWork &work);
 	void tickAlarmLocked(PendingWork &work);
 	void pokeSettingsActivityLocked();
 	void pokeUserActivityLocked();
@@ -103,8 +105,11 @@ private:
 	bool mDemoPending;
 	bool mSettingsCommitOnExit;
 	bool mDisplaySleeping;
+	bool mAlertSound;
 	uint64_t mSettingsLastActivityMs;
 	uint64_t mLastUserActivityMs;
+	uint64_t mAlertDeadlineMs;
+	AlertPayload mAlertPayload;
 	ClockPage mClock;
 	AlertPage mAlert;
 	SettingsPage mSettings;
