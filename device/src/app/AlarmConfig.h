@@ -5,11 +5,13 @@ struct AlarmConfig {
 	bool enabled;
 	int hour;
 	int minute;
+	int systemVolume;
 
 	AlarmConfig()
 		: enabled(false),
 		  hour(0),
-		  minute(0) {
+		  minute(0),
+		  systemVolume(3) {
 	}
 };
 

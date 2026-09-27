@@ -12,6 +12,7 @@ struct PersistentConfig {
 		alarm.enabled = false;
 		alarm.hour = 7;
 		alarm.minute = 0;
+		alarm.systemVolume = 3;
 	}
 };
 

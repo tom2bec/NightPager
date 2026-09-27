@@ -5,7 +5,10 @@ enum class InputEvent {
 	ROTATE_LEFT,
 	ROTATE_RIGHT,
 	CLICK,
-	LONG_PRESS
+	LONG_PRESS,
+	CENTER_BUTTON,
+	LEFT_BUTTON,
+	RIGHT_BUTTON
 };
 
 #endif

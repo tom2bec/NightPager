@@ -17,7 +17,7 @@ public:
 	void pauseAudio();
 	void resumeAudio();
 	bool isPlaying() const;
-	//0~6 0禁音
+	// 0 mute, 1..10 mapped to hardware gain. 0 mute
 	void setVolume(int lv);
 	void setMute(bool isMute);
 private:

@@ -65,7 +65,6 @@ void InputManager::handleHardwareKey(int keyCode, int keyStatus) {
 		app.handleInput(InputEvent::ROTATE_LEFT);
 		break;
 	case E_KEYCODE_KNOB_BUTTON:
-	case E_KEYCODE_MIDDLE_BUTTON:
 		if (keyStatus == 1) {
 			mKnobDown = true;
 			mKnobDownMs = nowMs();
@@ -81,6 +80,24 @@ void InputManager::handleHardwareKey(int keyCode, int keyStatus) {
 				LOGI_TRACE("NightPager input: CLICK");
 				app.handleInput(InputEvent::CLICK);
 			}
+		}
+		break;
+	case E_KEYCODE_MIDDLE_BUTTON:
+		if (keyStatus == 1) {
+			LOGI_TRACE("NightPager input: CENTER_BUTTON");
+			app.handleInput(InputEvent::CENTER_BUTTON);
+		}
+		break;
+	case E_KEYCODE_LEFT_BUTTON:
+		if (keyStatus == 1) {
+			LOGI_TRACE("NightPager input: LEFT_BUTTON");
+			app.handleInput(InputEvent::LEFT_BUTTON);
+		}
+		break;
+	case E_KEYCODE_RIGHT_BUTTON:
+		if (keyStatus == 1) {
+			LOGI_TRACE("NightPager input: RIGHT_BUTTON");
+			app.handleInput(InputEvent::RIGHT_BUTTON);
 		}
 		break;
 	default:

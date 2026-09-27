@@ -9,6 +9,7 @@
 #include "pages/AlertPage.h"
 #include "pages/SettingsPage.h"
 #include "pages/AlarmPage.h"
+#include "pages/VolumePage.h"
 #include "system/Mutex.h"
 #include <stdint.h>
 
@@ -38,6 +39,7 @@ private:
 		RENDER_ALERT,
 		RENDER_SETTINGS,
 		RENDER_ALARM,
+		RENDER_VOLUME,
 		RENDER_BLACK
 	};
 
@@ -53,6 +55,8 @@ private:
 		bool playAlarm;
 		bool stopAlarm;
 		bool stopAlertSound;
+		bool applySystemVolume;
+		int systemVolume;
 		bool cancelDemo;
 		bool cancelAlert;
 		bool cancelAlarmRepeat;
@@ -68,6 +72,8 @@ private:
 			  playAlarm(false),
 			  stopAlarm(false),
 			  stopAlertSound(false),
+			  applySystemVolume(false),
+			  systemVolume(3),
 			  cancelDemo(false),
 			  cancelAlert(false),
 			  cancelAlarmRepeat(false),
@@ -92,6 +98,8 @@ private:
 	void handleEventLocked(AppEvent event, PendingWork &work);
 	void handleAlertLocked(const AlertPayload &payload, PendingWork &work);
 	void drainAlertQueueLocked(PendingWork &work);
+	void adjustSystemVolumeLocked(int delta, PendingWork &work);
+	void restoreRenderAfterVolumeOverlayLocked(PendingWork &work);
 	void tickAlarmLocked(PendingWork &work);
 	void pokeSettingsActivityLocked();
 	void pokeUserActivityLocked();
@@ -108,15 +116,19 @@ private:
 	bool mSettingsCommitOnExit;
 	bool mDisplaySleeping;
 	bool mAlertSound;
+	bool mVolumeDirty;
 	uint64_t mSettingsLastActivityMs;
 	uint64_t mLastUserActivityMs;
 	uint64_t mAlertDeadlineMs;
 	uint64_t mNextAlertSoundMs;
+	uint64_t mVolumeOverlayUntilMs;
+	uint64_t mLastVolumeChangeMs;
 	AlertPayload mAlertPayload;
 	ClockPage mClock;
 	AlertPage mAlert;
 	SettingsPage mSettings;
 	AlarmPage mAlarm;
+	VolumePage mVolume;
 };
 
 #endif

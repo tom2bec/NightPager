@@ -36,12 +36,16 @@ void SettingsPage::onExit() {
 void SettingsPage::begin() {
 	mScreen = SCREEN_ALARM_ENABLE;
 	mAlarmDraft = AlarmScheduler::getInstance().config();
-	LOGI_TRACE("NightPager alarm edit begin active=%02d:%02d",
-			mAlarmDraft.hour, mAlarmDraft.minute);
+	LOGI_TRACE("NightPager alarm edit begin active=%02d:%02d volume=%d",
+			mAlarmDraft.hour, mAlarmDraft.minute, mAlarmDraft.systemVolume);
 }
 
 void SettingsPage::adjust(int delta) {
 	applyRotation(delta);
+}
+
+void SettingsPage::syncSystemVolume(int volume) {
+	mAlarmDraft.systemVolume = volume;
 }
 
 bool SettingsPage::advance() {
@@ -53,8 +57,8 @@ bool SettingsPage::advance() {
 }
 
 void SettingsPage::logDraft() const {
-	LOGI_TRACE("NightPager alarm draft=%02d:%02d",
-			mAlarmDraft.hour, mAlarmDraft.minute);
+	LOGI_TRACE("NightPager alarm draft=%02d:%02d volume=%d",
+			mAlarmDraft.hour, mAlarmDraft.minute, mAlarmDraft.systemVolume);
 }
 
 void SettingsPage::applyRotation(int delta) {
@@ -82,6 +86,18 @@ void SettingsPage::applyRotation(int delta) {
 			minute = 59;
 		}
 		mAlarmDraft.minute = minute;
+		logDraft();
+		break;
+	}
+	case SCREEN_VOLUME: {
+		int volume = mAlarmDraft.systemVolume + (delta >= 0 ? 1 : -1);
+		if (volume < 1) {
+			volume = 1;
+		}
+		if (volume > 10) {
+			volume = 10;
+		}
+		mAlarmDraft.systemVolume = volume;
 		logDraft();
 		break;
 	}
@@ -127,6 +143,10 @@ void SettingsPage::render() {
 	case SCREEN_MINUTE:
 		snprintf(value, sizeof(value), "%02d", mAlarmDraft.minute);
 		drawCentered("MIN", value);
+		break;
+	case SCREEN_VOLUME:
+		snprintf(value, sizeof(value), "%d", mAlarmDraft.systemVolume);
+		drawCentered("VOL", value);
 		break;
 	case SCREEN_BRIGHT:
 		snprintf(value, sizeof(value), "%d", mBrightness);

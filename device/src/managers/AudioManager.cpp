@@ -60,6 +60,18 @@ void AudioManager::setVolume(int lv) {
 	case 6:
 		volume = 25;
 		break;
+	case 7:
+		volume = 27;
+		break;
+	case 8:
+		volume = 29;
+		break;
+	case 9:
+		volume = 31;
+		break;
+	case 10:
+		volume = 33;
+		break;
 	default:
 		break;
 	}

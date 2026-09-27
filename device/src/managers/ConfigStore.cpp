@@ -12,7 +12,9 @@ namespace {
 const char kDir[] = "/data/nightpager";
 const char kPath[] = "/data/nightpager/config.ini";
 const char kTempPath[] = "/data/nightpager/config.ini.tmp";
-const int kSupportedVersion = 1;
+const int kCurrentVersion = 3;
+const int kVersion1 = 1;
+const int kVersion2 = 2;
 
 bool parseBool01(const char *text, bool &out) {
 	if (strcmp(text, "0") == 0) {
@@ -79,6 +81,8 @@ bool ConfigStore::load(PersistentConfig &out) {
 	bool haveEnabled = false;
 	bool haveHour = false;
 	bool haveMinute = false;
+	bool haveAlarmVolume = false;
+	bool haveSystemVolume = false;
 	bool valid = true;
 	char line[128];
 
@@ -96,7 +100,10 @@ bool ConfigStore::load(PersistentConfig &out) {
 		const char *key = line;
 		const char *value = eq + 1;
 		if (strcmp(key, "version") == 0) {
-			valid = parseIntExact(value, parsed.version) && parsed.version == kSupportedVersion;
+			valid = parseIntExact(value, parsed.version) &&
+					(parsed.version == kVersion1 ||
+					 parsed.version == kVersion2 ||
+					 parsed.version == kCurrentVersion);
 			haveVersion = valid;
 		} else if (strcmp(key, "alarm_enabled") == 0) {
 			valid = parseBool01(value, parsed.alarm.enabled);
@@ -109,6 +116,14 @@ bool ConfigStore::load(PersistentConfig &out) {
 			valid = parseIntExact(value, parsed.alarm.minute) &&
 					parsed.alarm.minute >= 0 && parsed.alarm.minute <= 59;
 			haveMinute = valid;
+		} else if (strcmp(key, "alarm_volume") == 0) {
+			valid = parseIntExact(value, parsed.alarm.systemVolume) &&
+					parsed.alarm.systemVolume >= 1 && parsed.alarm.systemVolume <= 10;
+			haveAlarmVolume = valid;
+		} else if (strcmp(key, "system_volume") == 0) {
+			valid = parseIntExact(value, parsed.alarm.systemVolume) &&
+					parsed.alarm.systemVolume >= 1 && parsed.alarm.systemVolume <= 10;
+			haveSystemVolume = valid;
 		}
 		if (!valid) {
 			break;
@@ -120,6 +135,19 @@ bool ConfigStore::load(PersistentConfig &out) {
 		LOGI_TRACE("NightPager config invalid, using defaults");
 		out = PersistentConfig();
 		return false;
+	}
+	if (parsed.version == kVersion2 && !haveAlarmVolume) {
+		LOGI_TRACE("NightPager config invalid, using defaults");
+		out = PersistentConfig();
+		return false;
+	}
+	if (parsed.version == kCurrentVersion && !haveSystemVolume) {
+		LOGI_TRACE("NightPager config invalid, using defaults");
+		out = PersistentConfig();
+		return false;
+	}
+	if (parsed.version == kVersion1) {
+		parsed.alarm.systemVolume = 3;
 	}
 
 	out = parsed;
@@ -143,11 +171,13 @@ bool ConfigStore::save(const PersistentConfig &config) {
 			"version=%d\n"
 			"alarm_enabled=%d\n"
 			"alarm_hour=%d\n"
-			"alarm_minute=%d\n",
-			kSupportedVersion,
+			"alarm_minute=%d\n"
+			"system_volume=%d\n",
+			kCurrentVersion,
 			config.alarm.enabled ? 1 : 0,
 			config.alarm.hour,
-			config.alarm.minute);
+			config.alarm.minute,
+			config.alarm.systemVolume);
 	if (n < 0) {
 		fclose(f);
 		unlink(kTempPath);

@@ -19,6 +19,8 @@ const uint64_t kSettingsTimeoutMs = 10000;
 const uint64_t kDisplaySleepMs = 10000;
 const int kAlarmRepeatMs = 6000;
 const uint64_t kAlertSoundRepeatMs = 1000;
+const uint64_t kVolumeOverlayMs = 1500;
+const uint64_t kVolumeSaveDebounceMs = 1500;
 const char kDingPath[] = "/tmp/ui/audio/ding.mp3";
 const char kAlarmPath[] = "/tmp/ui/audio/alarm.mp3";
 
@@ -54,10 +56,13 @@ AppStateManager::AppStateManager()
 	  mSettingsCommitOnExit(true),
 	  mDisplaySleeping(false),
 	  mAlertSound(true),
+	  mVolumeDirty(false),
 	  mSettingsLastActivityMs(0),
 	  mLastUserActivityMs(0),
 	  mAlertDeadlineMs(0),
-	  mNextAlertSoundMs(0) {
+	  mNextAlertSoundMs(0),
+	  mVolumeOverlayUntilMs(0),
+	  mLastVolumeChangeMs(0) {
 }
 
 AppStateManager::~AppStateManager() {
@@ -102,10 +107,12 @@ void AppStateManager::start() {
 			AlarmScheduler::getInstance().applyConfig(persisted.alarm);
 		}
 		const AlarmConfig alarm = AlarmScheduler::getInstance().config();
-		LOGI_TRACE("NightPager alarm config: enabled=%s time=%02d:%02d",
-				alarm.enabled ? "true" : "false", alarm.hour, alarm.minute);
+		LOGI_TRACE("NightPager alarm config: enabled=%s time=%02d:%02d volume=%d",
+				alarm.enabled ? "true" : "false", alarm.hour, alarm.minute, alarm.systemVolume);
 
 		setStateLocked(AppState::IDLE_CLOCK, work);
+		work.applySystemVolume = true;
+		work.systemVolume = alarm.systemVolume;
 		work.scheduleClock = true;
 		if (kEnableDemoAlert && mDemoPending) {
 			work.scheduleDemo = true;
@@ -201,7 +208,23 @@ bool AppStateManager::onTimer(int id) {
 				}
 			}
 			drainAlertQueueLocked(work);
-			if (mState == AppState::IDLE_CLOCK && mReady && !mDisplaySleeping) {
+			{
+				const uint64_t now = monotonicNowMs();
+				if (mVolumeOverlayUntilMs != 0 && now >= mVolumeOverlayUntilMs) {
+					mVolumeOverlayUntilMs = 0;
+					if (work.render == RENDER_NONE) {
+						restoreRenderAfterVolumeOverlayLocked(work);
+					}
+				}
+				if (mVolumeDirty &&
+						now >= mLastVolumeChangeMs &&
+						(now - mLastVolumeChangeMs) >= kVolumeSaveDebounceMs) {
+					work.saveConfig = true;
+					mVolumeDirty = false;
+				}
+			}
+			if (mVolumeOverlayUntilMs == 0 &&
+					mState == AppState::IDLE_CLOCK && mReady && !mDisplaySleeping) {
 				const uint64_t now = monotonicNowMs();
 				if (now >= mLastUserActivityMs &&
 						(now - mLastUserActivityMs) >= kDisplaySleepMs) {
@@ -248,6 +271,7 @@ void AppStateManager::setStateLocked(AppState next, PendingWork &work) {
 	if (mReady && mState == next) {
 		return;
 	}
+	mVolumeOverlayUntilMs = 0;
 	if (mReady) {
 		exitState(mState, work);
 	}
@@ -286,10 +310,13 @@ void AppStateManager::enterState(AppState state, PendingWork &work) {
 		work.render = RENDER_SETTINGS;
 		break;
 	case AppState::ALARM_RINGING:
+		AlarmScheduler::getInstance().cancelSnooze();
 		setDisplaySleepingLocked(false, work);
 		work.render = RENDER_ALARM;
 		work.playAlarm = true;
 		work.scheduleAlarmRepeat = true;
+		work.applySystemVolume = true;
+		work.systemVolume = AlarmScheduler::getInstance().getSystemVolume();
 		break;
 	}
 }
@@ -313,8 +340,11 @@ void AppStateManager::exitState(AppState state, PendingWork &work) {
 			const AlarmConfig draft = mSettings.draft();
 			AlarmScheduler::getInstance().applyConfig(draft);
 			work.saveConfig = true;
-			LOGI_TRACE("NightPager alarm edit commit=%02d:%02d",
-					draft.hour, draft.minute);
+			work.applySystemVolume = true;
+			work.systemVolume = draft.systemVolume;
+			mVolumeDirty = false;
+			LOGI_TRACE("NightPager alarm edit commit=%02d:%02d volume=%d",
+					draft.hour, draft.minute, draft.systemVolume);
 		} else {
 			LOGI_TRACE("NightPager alarm edit cancelled");
 		}
@@ -329,6 +359,15 @@ void AppStateManager::exitState(AppState state, PendingWork &work) {
 
 void AppStateManager::handleInputLocked(InputEvent event, PendingWork &work) {
 	if (!mReady) {
+		return;
+	}
+
+	if (event == InputEvent::LEFT_BUTTON) {
+		adjustSystemVolumeLocked(-1, work);
+		return;
+	}
+	if (event == InputEvent::RIGHT_BUTTON) {
+		adjustSystemVolumeLocked(1, work);
 		return;
 	}
 
@@ -347,6 +386,10 @@ void AppStateManager::handleInputLocked(InputEvent event, PendingWork &work) {
 		case InputEvent::LONG_PRESS:
 			pokeUserActivityLocked();
 			setStateLocked(AppState::SETTINGS, work);
+			break;
+		case InputEvent::CENTER_BUTTON:
+		case InputEvent::LEFT_BUTTON:
+		case InputEvent::RIGHT_BUTTON:
 			break;
 		}
 		break;
@@ -373,6 +416,10 @@ void AppStateManager::handleInputLocked(InputEvent event, PendingWork &work) {
 				work.render = RENDER_SETTINGS;
 			}
 			break;
+		case InputEvent::CENTER_BUTTON:
+		case InputEvent::LEFT_BUTTON:
+		case InputEvent::RIGHT_BUTTON:
+			break;
 		}
 		break;
 	case AppState::ALARM_RINGING:
@@ -381,6 +428,13 @@ void AppStateManager::handleInputLocked(InputEvent event, PendingWork &work) {
 		case InputEvent::LONG_PRESS:
 			setStateLocked(AppState::IDLE_CLOCK, work);
 			break;
+		case InputEvent::CENTER_BUTTON:
+			AlarmScheduler::getInstance().snoozeForMinutes(
+					AlarmScheduler::kSnoozeMinutes);
+			setStateLocked(AppState::IDLE_CLOCK, work);
+			break;
+		case InputEvent::LEFT_BUTTON:
+		case InputEvent::RIGHT_BUTTON:
 		case InputEvent::ROTATE_LEFT:
 		case InputEvent::ROTATE_RIGHT:
 			break;
@@ -447,6 +501,56 @@ void AppStateManager::drainAlertQueueLocked(PendingWork &work) {
 	}
 }
 
+void AppStateManager::adjustSystemVolumeLocked(int delta, PendingWork &work) {
+	if (mDisplaySleeping) {
+		setDisplaySleepingLocked(false, work);
+		pokeUserActivityLocked();
+	} else if (mState == AppState::IDLE_CLOCK) {
+		pokeUserActivityLocked();
+	} else if (mState == AppState::SETTINGS) {
+		pokeSettingsActivityLocked();
+	}
+
+	AlarmScheduler &scheduler = AlarmScheduler::getInstance();
+	scheduler.setSystemVolume(scheduler.getSystemVolume() + delta);
+	const int volume = scheduler.getSystemVolume();
+	if (mState == AppState::SETTINGS) {
+		mSettings.syncSystemVolume(volume);
+	}
+
+	work.applySystemVolume = true;
+	work.systemVolume = volume;
+	work.render = RENDER_VOLUME;
+	mVolumeOverlayUntilMs = monotonicNowMs() + kVolumeOverlayMs;
+	mVolumeDirty = true;
+	mLastVolumeChangeMs = monotonicNowMs();
+	LOGI_TRACE("NightPager volume=%d", volume);
+}
+
+void AppStateManager::restoreRenderAfterVolumeOverlayLocked(PendingWork &work) {
+	if (!mReady) {
+		return;
+	}
+	switch (mState) {
+	case AppState::IDLE_CLOCK:
+		if (mDisplaySleeping) {
+			work.render = RENDER_BLACK;
+		} else {
+			work.render = RENDER_CLOCK_FORCE;
+		}
+		break;
+	case AppState::ALERT_ACTIVE:
+		work.render = RENDER_ALERT;
+		break;
+	case AppState::SETTINGS:
+		work.render = RENDER_SETTINGS;
+		break;
+	case AppState::ALARM_RINGING:
+		work.render = RENDER_ALARM;
+		break;
+	}
+}
+
 void AppStateManager::tickAlarmLocked(PendingWork &work) {
 	struct tm local;
 	if (!TimeManager::getLocalTime(local)) {
@@ -504,11 +608,17 @@ void AppStateManager::flushWork(const PendingWork &work) {
 
 	if (work.saveConfig) {
 		PersistentConfig persisted;
-		persisted.version = 1;
+		persisted.version = 3;
 		persisted.alarm = AlarmScheduler::getInstance().config();
-		ConfigStore::save(persisted);
+		if (ConfigStore::save(persisted)) {
+			mVolumeDirty = false;
+			LOGI_TRACE("NightPager volume saved=%d", persisted.alarm.systemVolume);
+		}
 	}
 
+	if (work.applySystemVolume) {
+		awtrix::AudioManager::getInstance().setVolume(work.systemVolume);
+	}
 	if (work.stopAlarm || work.stopAlertSound) {
 		awtrix::AudioManager::getInstance().stopAudio();
 	}
@@ -539,6 +649,9 @@ void AppStateManager::flushWork(const PendingWork &work) {
 	case RENDER_ALARM:
 		mAlarm.render(AlarmScheduler::getInstance().getHour(),
 				AlarmScheduler::getInstance().getMinute());
+		break;
+	case RENDER_VOLUME:
+		mVolume.render(work.systemVolume);
 		break;
 	case RENDER_BLACK:
 		mClock.showBlack();

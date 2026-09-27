@@ -12,6 +12,7 @@ public:
 		SCREEN_ALARM_ENABLE = 0,
 		SCREEN_HOUR,
 		SCREEN_MINUTE,
+		SCREEN_VOLUME,
 		SCREEN_BRIGHT,
 		SCREEN_COUNT
 	};
@@ -27,6 +28,7 @@ public:
 	void render();
 	void adjust(int delta);
 	bool advance();
+	void syncSystemVolume(int volume);
 	AlarmConfig draft() const { return mAlarmDraft; }
 	int brightness() const { return mBrightness; }
 
