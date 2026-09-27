@@ -18,6 +18,7 @@ const int kDemoAlertMs = 3000;
 const uint64_t kSettingsTimeoutMs = 10000;
 const uint64_t kDisplaySleepMs = 10000;
 const int kAlarmRepeatMs = 6000;
+const uint64_t kAlertSoundRepeatMs = 1000;
 const char kDingPath[] = "/tmp/ui/audio/ding.mp3";
 const char kAlarmPath[] = "/tmp/ui/audio/alarm.mp3";
 
@@ -55,7 +56,8 @@ AppStateManager::AppStateManager()
 	  mAlertSound(true),
 	  mSettingsLastActivityMs(0),
 	  mLastUserActivityMs(0),
-	  mAlertDeadlineMs(0) {
+	  mAlertDeadlineMs(0),
+	  mNextAlertSoundMs(0) {
 }
 
 AppStateManager::~AppStateManager() {
@@ -191,6 +193,11 @@ bool AppStateManager::onTimer(int id) {
 				const uint64_t now = monotonicNowMs();
 				if (now >= mAlertDeadlineMs) {
 					setStateLocked(AppState::IDLE_CLOCK, work);
+				} else if (mAlertSound && mNextAlertSoundMs != 0 &&
+						now >= mNextAlertSoundMs) {
+					work.playDing = true;
+					mNextAlertSoundMs = now + kAlertSoundRepeatMs;
+					LOGI_TRACE("NightPager alert sound repeat");
 				}
 			}
 			drainAlertQueueLocked(work);
@@ -257,13 +264,20 @@ void AppStateManager::enterState(AppState state, PendingWork &work) {
 		pokeUserActivityLocked();
 		work.render = RENDER_CLOCK_FORCE;
 		break;
-	case AppState::ALERT_ACTIVE:
+	case AppState::ALERT_ACTIVE: {
 		setDisplaySleepingLocked(false, work);
 		work.render = RENDER_ALERT;
-		work.playDing = mAlertSound;
-		mAlertDeadlineMs = monotonicNowMs() +
+		const uint64_t now = monotonicNowMs();
+		mAlertDeadlineMs = now +
 				static_cast<uint64_t>(mAlertPayload.durationSeconds) * 1000ULL;
+		if (mAlertSound) {
+			work.playDing = true;
+			mNextAlertSoundMs = now + kAlertSoundRepeatMs;
+		} else {
+			mNextAlertSoundMs = 0;
+		}
 		break;
+	}
 	case AppState::SETTINGS:
 		setDisplaySleepingLocked(false, work);
 		mSettingsCommitOnExit = true;
@@ -287,6 +301,12 @@ void AppStateManager::exitState(AppState state, PendingWork &work) {
 		break;
 	case AppState::ALERT_ACTIVE:
 		work.cancelAlert = true;
+		work.stopAlertSound = true;
+		mAlertDeadlineMs = 0;
+		mNextAlertSoundMs = 0;
+		if (mAlertSound) {
+			LOGI_TRACE("NightPager alert sound stopped");
+		}
 		break;
 	case AppState::SETTINGS:
 		if (mSettingsCommitOnExit) {
@@ -489,7 +509,7 @@ void AppStateManager::flushWork(const PendingWork &work) {
 		ConfigStore::save(persisted);
 	}
 
-	if (work.stopAlarm) {
+	if (work.stopAlarm || work.stopAlertSound) {
 		awtrix::AudioManager::getInstance().stopAudio();
 	}
 	if (work.playDing) {

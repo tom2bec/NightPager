@@ -52,6 +52,7 @@ private:
 		bool playDing;
 		bool playAlarm;
 		bool stopAlarm;
+		bool stopAlertSound;
 		bool cancelDemo;
 		bool cancelAlert;
 		bool cancelAlarmRepeat;
@@ -66,6 +67,7 @@ private:
 			  playDing(false),
 			  playAlarm(false),
 			  stopAlarm(false),
+			  stopAlertSound(false),
 			  cancelDemo(false),
 			  cancelAlert(false),
 			  cancelAlarmRepeat(false),
@@ -109,6 +111,7 @@ private:
 	uint64_t mSettingsLastActivityMs;
 	uint64_t mLastUserActivityMs;
 	uint64_t mAlertDeadlineMs;
+	uint64_t mNextAlertSoundMs;
 	AlertPayload mAlertPayload;
 	ClockPage mClock;
 	AlertPage mAlert;
