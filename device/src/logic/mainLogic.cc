@@ -3,6 +3,7 @@
 #include "managers/KeyManager.h"
 #include "managers/InputManager.h"
 #include "managers/TimeManager.h"
+#include "managers/TimeSyncManager.h"
 #include "managers/HttpServer.h"
 #include "app/AppStateManager.h"
 #include "mcuProtocol/mcuProtoParse.h"
@@ -39,6 +40,7 @@ static void onUI_init() {
 	SystemProperties::setString("sys.zkapp.state", "running");
 
 	TimeManager::initialize();
+	TimeSyncManager::getInstance().start();
 
 	McuManager::getInstance().initialize(
 		new PixelMcuProto::McuParse("/dev/ttyS1", 1500000));
@@ -71,6 +73,7 @@ static void onUI_hide() {
 
 static void onUI_quit() {
 	HttpServer::getInstance().stop();
+	TimeSyncManager::getInstance().stop();
 	AppStateManager::getInstance().stop();
 	InputManager::getInstance().stop();
 }
